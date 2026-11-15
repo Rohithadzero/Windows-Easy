@@ -1,0 +1,43 @@
+import { app } from 'electron'
+import { readFileSync, writeFileSync } from 'node:fs'
+import path from 'node:path'
+import type { Settings } from '@shared/ipc'
+import { SHARE_TARGETS } from '@shared/catalog'
+
+const DEFAULTS: Settings = {
+  outputMode: 'beside',
+  outputFolder: '',
+  enabledShare: SHARE_TARGETS.map((t) => t.id),
+  effects: 'full',
+  launchAtLogin: true,
+  scrollToOpen: true
+}
+
+const file = () => path.join(app.getPath('userData'), 'settings.json')
+let current: Settings | null = null
+
+export function getSettings(): Settings {
+  if (!current) {
+    try {
+      current = { ...DEFAULTS, ...JSON.parse(readFileSync(file(), 'utf8')) }
+    } catch {
+      current = { ...DEFAULTS, outputFolder: app.getPath('downloads') }
+    }
+  }
+  return current!
+}
+
+const listeners = new Set<(s: Settings) => void>()
+export const onSettings = (cb: (s: Settings) => void) => listeners.add(cb)
+
+export function setSettings(patch: Partial<Settings>): Settings {
+  const next = { ...getSettings(), ...patch }
+  current = next
+  try {
+    writeFileSync(file(), JSON.stringify(next, null, 2))
+  } catch {
+    /* read-only profile; keep in memory */
+  }
+  listeners.forEach((l) => l(next))
+  return next
+}

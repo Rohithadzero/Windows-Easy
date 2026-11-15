@@ -1,0 +1,138 @@
+.lw {
+  position: relative;
+  user-select: none;
+  -webkit-user-select: none;
+  font-family: 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif;
+  --ink: #fff;
+  --ink-soft: rgba(255, 255, 255, 0.72);
+  --ink-shadow: 0 1px 6px rgba(0, 0, 0, 0.45);
+}
+.lw-light {
+  --ink: #111111;
+  --ink-soft: rgba(17, 17, 17, 0.62);
+  --ink-shadow: 0 1px 6px rgba(255, 255, 255, 0.6);
+}
+.lw-canvas {
+  position: absolute;
+  inset: 0;
+  display: block;
+}
+.lw-hub {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  color: var(--ink);
+  text-shadow: var(--ink-shadow);
+  pointer-events: none;
+  transition: opacity 0.18s, transform 0.18s;
+  animation: lw-hub-in 0.42s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.lw-closing .lw-hub {
+  opacity: 0;
+  transform: translate(-50%, -50%) scale(0.8);
+}
+.lw-mode {
+  font-size: 8px;
+  letter-spacing: 0.12em;
+  max-width: 84px;
+  line-height: 1.25;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+  font-weight: 600;
+  margin-bottom: 3px;
+  /* section change (Convert ↔ Share) melts in like the hub text */
+  animation: lw-pop 0.45s cubic-bezier(0.2, 1.5, 0.35, 1) both;
+}
+.lw-hub-in {
+  animation: lw-pop 0.32s cubic-bezier(0.2, 1.5, 0.35, 1) both;
+}
+.lw-label {
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+  max-width: 86px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lw-sub {
+  font-size: 11px;
+  color: var(--ink-soft);
+  margin-top: 3px;
+  max-width: 112px;
+  line-height: 1.2;
+}
+.lw-wait {
+  font-size: 11px;
+  max-width: 80px;
+  line-height: 1.2;
+  font-weight: 600;
+  color: var(--ink-soft);
+  animation: lw-breathe 1.2s ease-in-out infinite alternate;
+}
+.lw-pages {
+  display: flex;
+  gap: 4px;
+  margin-top: 5px;
+}
+.lw-pages i {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--ink-soft);
+  opacity: 0.45;
+  transition: all 0.2s;
+}
+.lw-pages i.on {
+  opacity: 1;
+  width: 12px;
+  border-radius: 3px;
+}
+.lw-error {
+  position: absolute;
+  inset: auto 0 8px;
+  text-align: center;
+  color: #fff;
+  font-size: 11px;
+  background: rgba(200, 30, 30, 0.7);
+  border-radius: 8px;
+  padding: 4px;
+}
+@keyframes lw-pop {
+  from {
+    opacity: 0;
+    transform: scale(0.82) translateY(4px);
+    filter: blur(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: none;
+  }
+}
+@keyframes lw-hub-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.6);
+  }
+}
+@keyframes lw-breathe {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .lw-hub,
+  .lw-hub-in,
+  .lw-wait {
+    animation: none;
+  }
+}

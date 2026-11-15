@@ -1,0 +1,62 @@
+{
+  "name": "windows-easy",
+  "productName": "Windows Easy",
+  "version": "1.1.1",
+  "description": "Drag a file and roll the scroll wheel: a liquid wheel to convert or share it. 100% local.",
+  "main": "./out/main/index.js",
+  "author": "rohit",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "dev": "electron-vite dev",
+    "build": "electron-vite build",
+    "start": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "build:helper": "powershell -ExecutionPolicy Bypass -File native/share-helper/build.ps1",
+    "build:win": "npm run build:helper && electron-vite build && electron-builder --win --publish never",
+    "e2e": "electron-vite build && node test/e2e.mjs",
+    "icons": "node scripts/make-icons.mjs",
+    "dist": "npm run build:win && node scripts/release-files.mjs"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^26.6.6",
+    "@types/qrcode": "^1.5.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "electron": "^45.2.1",
+    "electron-builder": "^26.18.0",
+    "electron-vite": "^6.0.0",
+    "playwright": "^1.64.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
+  },
+  "dependencies": {
+    "7zip-bin": "^5.2.0",
+    "fast-xml-parser": "^5.11.2",
+    "ffmpeg-static": "^5.3.0",
+    "heic-convert": "^2.1.0",
+    "js-yaml": "^5.5.0",
+    "koffi": "^3.3.6",
+    "mammoth": "^1.13.0",
+    "marked": "^18.1.2",
+    "pdf-lib": "^1.17.1",
+    "pdfjs-dist": "^6.4.299",
+    "png-to-ico": "^3.0.2",
+    "qrcode": "^1.5.4",
+    "sharp": "^0.35.5",
+    "uiohook-napi": "^1.5.5",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz"
+  },
+  "allowScripts": {
+    "ffmpeg-static@5.3.0": true,
+    "uiohook-napi@1.5.5": true,
+    "electron-winstaller@5.4.0": true,
+    "koffi@3.3.6": true
+  }
+}

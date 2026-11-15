@@ -1,0 +1,98 @@
+body.page-qr #root {
+  padding: 12px;
+}
+.qr-card {
+  height: 100%;
+  padding: 18px;
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  color: var(--text);
+  -webkit-app-region: drag;
+  animation: qr-in 0.55s var(--spring) both;
+}
+@keyframes qr-in {
+  from {
+    opacity: 0;
+    filter: blur(8px);
+    transform: scale(0.92) translateY(8px);
+  }
+}
+.qr-top {
+  width: 100%;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.qr-kicker {
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  font-weight: 600;
+}
+.qr-name {
+  font-weight: 600;
+  font-size: 15px;
+  max-width: 250px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.qr-x {
+  -webkit-app-region: no-drag;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  border: 0;
+  background: var(--surface-2);
+  color: var(--text-soft);
+  cursor: pointer;
+  transition: transform 0.45s var(--spring);
+}
+.qr-x:active {
+  transform: scale(0.9);
+}
+.qr-frame {
+  margin: 16px 0 12px;
+  padding: 12px;
+  border-radius: 18px;
+  background: #fff;
+  border: 1px solid var(--line);
+}
+.qr-frame img {
+  display: block;
+  width: 232px;
+  height: 232px;
+}
+.qr-help {
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-soft);
+  margin: 0 8px 10px;
+  line-height: 1.45;
+}
+.qr-url {
+  -webkit-app-region: no-drag;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11.5px;
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  color: var(--text-soft);
+  cursor: pointer;
+}
+.qr-exp {
+  margin-top: auto;
+  font-size: 12px;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}

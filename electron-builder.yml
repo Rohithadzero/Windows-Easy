@@ -1,0 +1,62 @@
+appId: com.windowseasy.app
+productName: Windows Easy
+copyright: Copyright © 2026 rohit
+directories:
+  output: dist
+  buildResources: resources
+# built locally, uploaded to GitHub Releases by hand: never auto-publish
+publish: null
+files:
+  - out/**
+  - resources/**
+  - package.json
+  - '!resources/installerSidebar.bmp'
+  - '!resources/installer.nsh'
+  - '!node_modules/7zip-bin/{mac,linux}/**'
+  - '!node_modules/7zip-bin/win/{ia32,arm64}/**'
+  - '!node_modules/uiohook-napi/prebuilds/{darwin,linux}*/**'
+  - '!**/*.map'
+asar: true
+# native binaries / data read straight from disk must live outside the asar
+asarUnpack:
+  - node_modules/ffmpeg-static/**
+  - node_modules/7zip-bin/**
+  - node_modules/sharp/**
+  - node_modules/@img/**
+  - node_modules/uiohook-napi/**
+  - node_modules/koffi/**
+  - node_modules/@napi-rs/**
+  - node_modules/pdfjs-dist/**
+extraResources:
+  - from: native/share-helper/share-helper.exe
+    to: share-helper.exe
+  - from: resources/icon.png
+    to: icon.png
+  - from: resources/tray.png
+    to: tray.png
+  - from: resources/icon.ico
+    to: icon.ico
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  icon: resources/icon.ico
+  # no certificate: Windows SmartScreen will say "unknown publisher" until the app is signed
+  signAndEditExecutable: true
+nsis:
+  artifactName: WindowsEasy-Setup-${version}.exe
+  oneClick: false
+  perMachine: false
+  allowElevation: true
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: Windows Easy
+  uninstallDisplayName: Windows Easy
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  installerSidebar: resources/installerSidebar.bmp
+  uninstallerSidebar: resources/installerSidebar.bmp
+  include: resources/installer.nsh
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false

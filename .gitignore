@@ -1,0 +1,6 @@
+node_modules
+out
+dist
+native/share-helper/*.exe
+test/.tmp
+test/.tmp-tools
