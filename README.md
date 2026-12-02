@@ -5,20 +5,6 @@
 1. **Drop it on the dock.** It reads the real file and shows only what fits it. Dropping on a section's tile opens that section straight away.
 2. **Pick a section, then an option.** Hover or click a section and its options slide out beside the dock. Click one to run it; the tile bounces and the dock slides away.
 
-```
-                          ┌──────────────┐ ┌──────┐
-                          │ Convert to   │ │ Drop │
-                          │ ▸ JPG        │ │  ⇄   │ Convert
-                          │   WEBP       │ │  ▣   │ Compress
-                          │   AVIF  …    │ │  ⇪   │ Share
-                          └──────────────┘ │  ❐   │ Copy
-                                           │  ▭   │ Organize
-                                           │  ⓘ   │ Info
-                                           │  🔧  │ Tools
-                                           │  ↗   │ Open
-                                           └──────┘▕ screen edge
-```
-
 The dock lives on the **right** edge by default; *Settings → Dock → Screen edge* (or the tray menu) moves it to the **left** or **top**.
 
 | Section | What it offers (only what fits the file) |
