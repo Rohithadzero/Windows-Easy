@@ -24,7 +24,7 @@ function Qr() {
     <div className="qr-card">
       <div className="qr-top">
         <div>
-          <div className="qr-kicker">Send to phone</div>
+          <div className="qr-kicker">{q?.expires === 0 ? 'Open on phone' : 'Send to phone'}</div>
           <div className="qr-name" title={q?.name}>
             {q?.name ?? '…'}
           </div>
@@ -34,7 +34,7 @@ function Qr() {
         </button>
       </div>
       <div className="qr-frame">{q && <img src={q.qr} alt="QR code" />}</div>
-      <p className="qr-help">Scan with your phone camera. Phone and PC must be on the same Wi-Fi.</p>
+      <p className="qr-help">{q?.expires === 0 ? 'Scan with your phone camera to open the link.' : 'Scan with your phone camera. Phone and PC must be on the same Wi-Fi.'}</p>
       <button
         className="qr-url"
         onClick={() => {
@@ -46,9 +46,9 @@ function Qr() {
       >
         {copied ? 'Link copied' : q?.url}
       </button>
-      <div className="qr-exp">
-        {left > 0 ? `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Expired'}
-      </div>
+      {q?.expires !== 0 && (
+        <div className="qr-exp">{left > 0 ? `Expires in ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'Expired'}</div>
+      )}
     </div>
   )
 }

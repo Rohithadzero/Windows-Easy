@@ -3,7 +3,7 @@ import path from 'node:path'
 import { EventEmitter } from 'node:events'
 import type { JobUpdate } from '@shared/ipc'
 import type { FromWorker, ToWorker } from './engine/worker'
-import { describe } from './engine/run'
+import { describe } from './engine/describe'
 import { htmlToPdf } from './pdfRender'
 import { getSettings } from './settings'
 
@@ -21,6 +21,8 @@ const places = (): Record<string, string> => {
 
 class JobManager extends EventEmitter {
   private worker: UtilityProcess | null = null
+  /** the converter process exits after this long with nothing to do (it's re-created on demand) */
+  private idleTimer: NodeJS.Timeout | null = null
   readonly jobs = new Map<string, JobUpdate>()
   private seq = 0
 
@@ -40,7 +42,19 @@ class JobManager extends EventEmitter {
   }
 
   private post(m: ToWorker) {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = null
     this.ensureWorker().postMessage(m)
+  }
+
+  private exitWhenIdle() {
+    if (this.idleTimer) clearTimeout(this.idleTimer)
+    this.idleTimer = setTimeout(() => {
+      this.idleTimer = null
+      if ([...this.jobs.values()].some((j) => j.state === 'running')) return
+      this.worker?.kill()
+      this.worker = null
+    }, 30000)
   }
 
   private async onMessage(m: FromWorker) {
@@ -73,12 +87,15 @@ class JobManager extends EventEmitter {
   private finish(id: string, outputs: string[], error?: string) {
     const ok = outputs.length > 0
     this.update(id, { state: ok ? 'done' : 'error', outputs, error, progress: 1, finishedAt: Date.now() })
+    if (![...this.jobs.values()].some((j) => j.state === 'running')) this.exitWhenIdle()
     const j = this.jobs.get(id)!
-    if (!Notification.isSupported()) return
+    // automated tests never pop toasts on the desktop
+    if (process.env.WINEASY_TEST || !Notification.isSupported()) return
     const n = new Notification({
       title: ok ? (error ? 'Converted with some errors' : 'Converted ✓') : 'Conversion failed',
       body: ok ? `${j.title}\n${outputs.map((o) => path.basename(o)).slice(0, 3).join(', ')}${error ? `\n${error.slice(0, 120)}` : ''}` : (error ?? '').slice(0, 200),
-      silent: true
+      silent: true,
+      icon: path.join(app.isPackaged ? process.resourcesPath : path.join(app.getAppPath(), 'resources'), 'icon.png')
     })
     if (ok) n.on('click', () => shell.showItemInFolder(outputs[0]))
     n.show()

@@ -8,13 +8,13 @@ function on<T>(channel: string, cb: (v: T) => void) {
 }
 
 const api: EasyApi = {
-  onWheelOpen: (cb) => on('wheel:open', cb),
-  onWheelTick: (cb) => on('wheel:tick', cb),
-  onWheelBackdrop: (cb) => on('wheel:backdrop', cb),
-  onWheelClose: (cb) => on('wheel:close', () => cb()),
-  wheelCommit: (c) => ipcRenderer.send('wheel:commit', c),
-  wheelCancel: () => ipcRenderer.send('wheel:cancel'),
-  wheelLeft: (left) => ipcRenderer.send('wheel:left', left),
+  onDockOpen: (cb) => on('dock:open', cb),
+  onDockBackdrop: (cb) => on('dock:backdrop', cb),
+  onDockClose: (cb) => on('dock:close', () => cb()),
+  onDockPeek: (cb) => on('dock:peek', cb),
+  dockCommit: (c) => ipcRenderer.send('dock:commit', c),
+  dockCancel: () => ipcRenderer.send('dock:cancel'),
+  dockLeft: (left) => ipcRenderer.send('dock:left', left),
   pathForFile: (file) => webUtils.getPathForFile(file),
 
   getJobs: () => ipcRenderer.invoke('jobs:list'),

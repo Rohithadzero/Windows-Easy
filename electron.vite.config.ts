@@ -9,7 +9,9 @@ export default defineConfig({
         input: {
           index: resolve(__dirname, 'src/main/index.ts'),
           // conversion engine runs in its own Electron utilityProcess
-          engineWorker: resolve(__dirname, 'src/main/engine/worker.ts')
+          engineWorker: resolve(__dirname, 'src/main/engine/worker.ts'),
+          // screen snapshots for the dock's glass, off the main thread
+          captureWorker: resolve(__dirname, 'src/main/capture/worker.ts')
         }
       }
     },
@@ -25,7 +27,7 @@ export default defineConfig({
       rollupOptions: {
         input: {
           index: resolve(__dirname, 'src/renderer/index.html'),
-          wheel: resolve(__dirname, 'src/renderer/wheel.html'),
+          dock: resolve(__dirname, 'src/renderer/dock.html'),
           qr: resolve(__dirname, 'src/renderer/qr.html')
         }
       }

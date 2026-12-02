@@ -10,7 +10,8 @@ const DEFAULTS: Settings = {
   enabledShare: SHARE_TARGETS.map((t) => t.id),
   effects: 'full',
   launchAtLogin: true,
-  scrollToOpen: true
+  dockOnDrag: true,
+  dockEdge: 'right'
 }
 
 const file = () => path.join(app.getPath('userData'), 'settings.json')
@@ -19,7 +20,12 @@ let current: Settings | null = null
 export function getSettings(): Settings {
   if (!current) {
     try {
-      current = { ...DEFAULTS, ...JSON.parse(readFileSync(file(), 'utf8')) }
+      const saved = JSON.parse(readFileSync(file(), 'utf8'))
+      // 1.1 and earlier: "scroll while dragging opens the wheel"
+      if (saved.dockOnDrag === undefined && saved.scrollToOpen === false) saved.dockOnDrag = false
+      delete saved.scrollToOpen
+      if (!['right', 'left', 'top'].includes(saved.dockEdge)) delete saved.dockEdge
+      current = { ...DEFAULTS, ...saved }
     } catch {
       current = { ...DEFAULTS, outputFolder: app.getPath('downloads') }
     }

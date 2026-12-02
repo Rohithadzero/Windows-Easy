@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { GROUPS, SHARE_TARGETS, isInstant, type Caps, type Groups } from '@shared/catalog'
-import type { JobUpdate, Settings } from '@shared/ipc'
-import { LiquidWheel } from '../wheel/LiquidWheel'
+import { GROUPS, SHARE_TARGETS, hostOf, isInstant, linkGroups, type Caps, type Groups, type LinkInfo } from '@shared/catalog'
+import type { DockEdge, JobUpdate, Settings } from '@shared/ipc'
+import { Dock } from '../dock/Dock'
 import { ICONS } from '../shared/icons'
 import { useLiquidIndicator } from './liquid'
+import { linkDrop } from '../shared/drag'
 
 const easy = window.easy
 type Tab = 'home' | 'activity' | 'settings'
@@ -77,7 +78,7 @@ export function App() {
         <div className="nav-foot">
           <div className="how">
             <Icon name="drop" size={15} />
-            <span>Drag a file, then roll the scroll wheel.</span>
+            <span>Drag any file to the edge of your screen.</span>
           </div>
         </div>
       </nav>
@@ -119,35 +120,31 @@ function Toggle({ on, onChange, label }: { on: boolean; onChange(v: boolean): vo
 
 // ------------------------------------------------------------------ home
 
-/** Where every section lives on the wheel: always the same direction. */
-function Compass() {
-  // 3×3 grid cells for compass slots 0..7 (N, NE, E, SE, S, SW, W, NW)
-  const cell = ['2 / 1', '3 / 1', '3 / 2', '3 / 3', '2 / 3', '1 / 3', '1 / 2', '1 / 1']
+const EDGE_NAME: Record<DockEdge, string> = { right: 'right', left: 'left', top: 'top' }
+
+/** What's on the dock, in order: the same 8 sections every time. */
+function DockLegend() {
   return (
-    <div className="compass" aria-label="Wheel layout">
-      {GROUPS.map((g, i) => {
-        const [col, row] = cell[g.dir].split(' / ')
-        return (
-          <div key={g.id} className="compass-cell" style={{ gridColumn: col, gridRow: row, animationDelay: `${i * 35}ms` }}>
-            <Icon name={g.icon} size={16} />
-            <span>{g.label}</span>
-          </div>
-        )
-      })}
-      <div className="compass-hub" style={{ gridColumn: 2, gridRow: 2 }}>
-        <Icon name="drop" size={18} />
-      </div>
+    <div className="legend" aria-label="Dock sections">
+      {GROUPS.map((g, i) => (
+        <div key={g.id} className="legend-tile" style={{ animationDelay: `${120 + i * 40}ms` }}>
+          <Icon name={g.icon} size={18} />
+          <span>{g.label}</span>
+        </div>
+      ))}
     </div>
   )
 }
 
 function Home({ settings, jobs, onSeeAll }: { settings: Settings | null; jobs: JobUpdate[]; onSeeAll(): void }) {
   const [paths, setPaths] = useState<string[]>([])
+  const [link, setLink] = useState<LinkInfo | null>(null)
   const [groups, setGroups] = useState<Groups | null>(null)
   const [what, setWhat] = useState('')
   const [over, setOver] = useState(false)
   const [openKey, setOpenKey] = useState(0)
   const depth = useRef(0)
+  const edge = settings?.dockEdge ?? 'right'
 
   useEffect(() => {
     if (!paths.length) return
@@ -178,37 +175,59 @@ function Home({ settings, jobs, onSeeAll }: { settings: Settings | null; jobs: J
         e.preventDefault()
         depth.current = 0
         setOver(false)
-        const ps = [...e.dataTransfer.files].map((f) => easy.pathForFile(f)).filter(Boolean)
-        if (ps.length) setPaths(ps)
+        const files = [...e.dataTransfer.files]
+        const l = linkDrop(e.dataTransfer, files)
+        if (l) {
+          setPaths([])
+          setLink(l)
+          setGroups(linkGroups(l))
+          setWhat(l.title || hostOf(l.url))
+          setOpenKey((k) => k + 1)
+          return
+        }
+        const ps = files.map((f) => easy.pathForFile(f)).filter(Boolean)
+        if (ps.length) {
+          setLink(null)
+          setPaths(ps)
+        }
       }}
     >
-      <div className={`dropzone ${over ? 'over' : ''} ${paths.length ? 'has' : ''}`}>
-        {paths.length ? (
+      <div className={`dropzone ${over ? 'over' : ''} ${paths.length || link ? 'has' : ''}`}>
+        {paths.length || link ? (
           <div className="picked">
             <div className="picked-head">
-              <div className="files" title={paths.join('\n')}>
-                <Icon name={paths.length > 1 ? 'copy' : 'file'} size={17} />
-                <span>{paths.length === 1 ? base(paths[0]) : `${paths.length} items`}</span>
+              <div className="files" title={link ? link.url : paths.join('\n')}>
+                <Icon name={link ? 'link' : paths.length > 1 ? 'copy' : 'file'} size={17} />
+                <span>{link ? link.title || hostOf(link.url) : paths.length === 1 ? base(paths[0]) : `${paths.length} items`}</span>
               </div>
-              <button className="icon-btn press" onClick={() => setPaths([])} title="Clear">
+              <button
+                className="icon-btn press"
+                onClick={() => {
+                  setPaths([])
+                  setLink(null)
+                }}
+                title="Clear"
+              >
                 <Icon name="x" size={17} />
               </button>
             </div>
-            <LiquidWheel
-              size={500}
+            <Dock
+              inline
+              edge="top"
+              mode="choose"
               groups={groups}
               what={what}
-              interaction="click"
+              open={!!groups}
               openKey={openKey}
               reduced={settings?.effects === 'reduced'}
-              onCommit={(o) => {
-                if (o.disabled) return
+              link={!!link}
+              onRun={(o) => {
+                if (link) return easy.run({ optionId: o.id, paths: [], link })
                 easy.run({ optionId: o.id, paths })
-                if (!isInstant(o.id)) onSeeAll()
+                if (!isInstant(o.id)) window.setTimeout(onSeeAll, 650)
               }}
-              onCancel={() => {}}
             />
-            <p className="hint">Hover a section on the inner ring, then scroll or hover the outer ring. Click to run.</p>
+            <p className="hint">Pick a section, then click an option. Arrow keys and Enter work too.</p>
           </div>
         ) : (
           <div className="empty">
@@ -217,10 +236,10 @@ function Home({ settings, jobs, onSeeAll }: { settings: Settings | null; jobs: J
             </div>
             <h1>Drop files here</h1>
             <p>
-              Or don't open this window at all. Start dragging any file in Windows and <b>roll your scroll wheel</b>. Push the mouse toward a section
-              (Convert is always up, Share always right), scroll to pick an option on the outer ring, then let go.
+              Or don't open this window at all. Drag any file or folder in Windows toward the <b>{EDGE_NAME[edge]} edge</b> of your screen and the
+              dock slides in. Drop it there, then pick a section and an option.
             </p>
-            <Compass />
+            <DockLegend />
             <p className="local">Everything runs on this PC. Nothing is uploaded.</p>
           </div>
         )}
@@ -317,12 +336,24 @@ function SettingsView({ s, caps, update }: { s: Settings; caps: Caps; update(p: 
     <section className="settings">
       <h1 className="page-title">Settings</h1>
 
-      <h3 className="group-title">Wheel</h3>
+      <h3 className="group-title">Dock</h3>
       <div className="group">
-        <Row title="Open by scrolling while dragging" sub="Drag any file, roll the scroll wheel once and the wheel appears under the cursor">
-          <Toggle label="Open by scrolling" on={s.scrollToOpen} onChange={(v) => update({ scrollToOpen: v })} />
+        <Row title="Show when dragging to the edge" sub="Drag any file or folder toward the screen edge and the dock slides in. Nothing shows the rest of the time.">
+          <Toggle label="Show when dragging to the edge" on={s.dockOnDrag} onChange={(v) => update({ dockOnDrag: v })} />
         </Row>
-        <Row title="Liquid motion" sub="Droplet stretch, splash and ripples">
+        <Row title="Screen edge" sub="Where the dock slides in from">
+          <Segmented<DockEdge>
+            small
+            value={s.dockEdge}
+            options={[
+              ['left', 'Left'],
+              ['top', 'Top'],
+              ['right', 'Right']
+            ]}
+            onChange={(v) => update({ dockEdge: v })}
+          />
+        </Row>
+        <Row title="Liquid motion" sub="Magnifying tiles, bounces and glass transitions">
           <Toggle label="Liquid motion" on={s.effects === 'full'} onChange={(v) => update({ effects: v ? 'full' : 'reduced' })} />
         </Row>
       </div>
@@ -390,7 +421,7 @@ function SettingsView({ s, caps, update }: { s: Settings; caps: Caps; update(p: 
 
       <h3 className="group-title">System</h3>
       <div className="group">
-        <Row title="Start with Windows" sub="Runs quietly in the tray so the wheel is always ready">
+        <Row title="Start with Windows" sub="Runs quietly in the tray so the dock is always ready">
           <Toggle label="Start with Windows" on={s.launchAtLogin} onChange={(v) => update({ launchAtLogin: v })} />
         </Row>
       </div>

@@ -14,7 +14,6 @@ files:
   - '!resources/installer.nsh'
   - '!node_modules/7zip-bin/{mac,linux}/**'
   - '!node_modules/7zip-bin/win/{ia32,arm64}/**'
-  - '!node_modules/uiohook-napi/prebuilds/{darwin,linux}*/**'
   - '!**/*.map'
 asar: true
 # native binaries / data read straight from disk must live outside the asar
@@ -23,7 +22,6 @@ asarUnpack:
   - node_modules/7zip-bin/**
   - node_modules/sharp/**
   - node_modules/@img/**
-  - node_modules/uiohook-napi/**
   - node_modules/koffi/**
   - node_modules/@napi-rs/**
   - node_modules/pdfjs-dist/**

@@ -10,6 +10,7 @@ import { BIN, run } from '../src/main/engine/util'
 import type { Ctx } from '../src/main/engine/types'
 import { decodeBmp, encodeBmp } from '../src/main/engine/converters/bmp'
 import { parseDuration } from '../src/main/engine/converters/media'
+import mammoth from 'mammoth'
 
 const TMP = path.join(__dirname, '.tmp')
 const F = (n: string) => path.join(TMP, n)
@@ -60,6 +61,21 @@ beforeAll(async () => {
   const font = await doc.embedFont(StandardFonts.Helvetica)
   for (const t of ['Hello page one', 'Second page']) doc.addPage([300, 200]).drawText(t, { x: 20, y: 100, size: 18, font })
   await fs.writeFile(F('doc.pdf'), await doc.save())
+  // a report: big title, a paragraph wrapped over two lines, a second page
+  const rep = await PDFDocument.create()
+  const reg = await rep.embedFont(StandardFonts.Helvetica)
+  const p1 = rep.addPage([420, 300])
+  p1.drawText('Quarterly Report', { x: 30, y: 250, size: 24, font: reg })
+  p1.drawText('Sales grew strongly this quarter across', { x: 30, y: 210, size: 11, font: reg })
+  p1.drawText('every region we operate in.', { x: 30, y: 196, size: 11, font: reg })
+  p1.drawText('A separate closing paragraph.', { x: 30, y: 160, size: 11, font: reg })
+  rep.addPage([420, 300]).drawText('Appendix page two', { x: 30, y: 250, size: 11, font: reg })
+  await fs.writeFile(F('report.pdf'), await rep.save())
+  // a "scanned" PDF: a picture of text, no text layer
+  const scanSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420"><rect width="100%" height="100%" fill="#fff"/><text x="60" y="170" font-size="72" font-family="Arial">Scanned invoice 2026</text><text x="60" y="300" font-size="56" font-family="Arial">Total amount 4250</text></svg>`
+  const scan = await PDFDocument.create()
+  scan.addPage([600, 210]).drawImage(await scan.embedPng(await sharp(Buffer.from(scanSvg)).png().toBuffer()), { x: 0, y: 0, width: 600, height: 210 })
+  await fs.writeFile(F('scan.pdf'), await scan.save())
   // data
   await fs.writeFile(F('people.csv'), 'name,age,city\nAsha,31,Pune\nRavi,27,Delhi\n')
   await fs.writeFile(F('config.json'), JSON.stringify({ app: { name: 'x', port: 8080 }, users: [{ id: 1, name: 'A' }, { id: 2, name: 'B' }] }))
@@ -161,6 +177,28 @@ describe('pdf', () => {
     const s = await fs.readFile(txt, 'utf8')
     expect(s).toContain('Hello page one')
     expect(s).toContain('Second page')
+  })
+  it('pdf → docx without LibreOffice: headings, joined paragraphs, page breaks', async () => {
+    const [docx] = await one('to:docx', [F('report.pdf')])
+    expect(path.basename(docx)).toBe('report.docx')
+    expect((await magic(docx, 2)).toString('latin1')).toBe('PK')
+    const { value: html } = await mammoth.convertToHtml({ path: docx })
+    expect(html).toContain('<h1>Quarterly Report</h1>')
+    // the two wrapped lines come back as one paragraph
+    expect(html).toContain('<p>Sales grew strongly this quarter across every region we operate in.</p>')
+    expect(html).toContain('<p>A separate closing paragraph.</p>')
+    expect(html).toContain('Appendix page two')
+  })
+  it.runIf(process.platform === 'win32')('scanned pdf → txt reads the page with Windows OCR', async () => {
+    const [txt] = await one('to:txt', [F('scan.pdf')])
+    const s = await fs.readFile(txt, 'utf8')
+    expect(s).toContain('Scanned invoice 2026')
+    expect(s).toContain('4250')
+  })
+  it.runIf(process.platform === 'win32')('scanned pdf → docx has the OCR text, editable', async () => {
+    const [docx] = await one('to:docx', [F('scan.pdf')])
+    const { value } = await mammoth.extractRawText({ path: docx })
+    expect(value).toContain('Scanned invoice 2026')
   })
   it('merge pdfs', async () => {
     const [out] = await one('combine:pdf', [F('doc.pdf'), F('doc.pdf')])

@@ -4,8 +4,10 @@ import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { createReadStream, existsSync, promises as fs } from 'node:fs'
 import path from 'node:path'
-import sharp from 'sharp'
-import { PDFDocument } from 'pdf-lib'
+// sharp (native libvips) and pdf-lib are loaded on first use, not at startup:
+// they'd sit in the tray app's memory all day otherwise
+const loadSharp = async () => (await import('sharp')).default
+const loadPdfLib = () => import('pdf-lib')
 import { categoryFromExt } from '@shared/catalog'
 import { BIN, extOf, run, walk } from './engine/util'
 import { parseDuration } from './engine/converters/media'
@@ -64,7 +66,7 @@ async function details(p: string): Promise<string> {
   const cat = categoryFromExt(extOf(p))
   try {
     if (cat === 'image') {
-      const m = await sharp(p).metadata()
+      const m = await (await loadSharp())(p).metadata()
       if (m.width) facts.push(`${m.width}×${m.height}`)
     } else if (cat === 'video' || cat === 'audio') {
       let err = ''
@@ -74,6 +76,7 @@ async function details(p: string): Promise<string> {
       const v = /Video: .*?, (\d{2,5})x(\d{2,5})/.exec(err)
       if (v) facts.push(`${v[1]}×${v[2]}`)
     } else if (cat === 'pdf') {
+      const { PDFDocument } = await loadPdfLib()
       const doc = await PDFDocument.load(await fs.readFile(p), { ignoreEncryption: true, updateMetadata: false })
       facts.push(`${doc.getPageCount()} pages`)
     } else if ((cat === 'document' || cat === 'data') && st.size < 20 * 1024 * 1024 && !['docx', 'doc', 'odt', 'xlsx', 'xls', 'ods'].includes(extOf(p))) {
@@ -113,7 +116,7 @@ export async function runAction(id: string, paths: string[], ui: ActionUi): Prom
         await clipboard.writeText(paths.map((p) => path.basename(p)).join('\r\n'))
         return ui.toast('Name copied', what)
       case 'image': {
-        const png = await sharp(first).rotate().png().toBuffer()
+        const png = await (await loadSharp())(first).rotate().png().toBuffer()
         await clipboard.write([new ClipboardItem({ 'image/png': new Blob([new Uint8Array(png)], { type: 'image/png' }) })])
         return ui.toast('Image copied', `${what}. Paste it into a chat or document.`)
       }

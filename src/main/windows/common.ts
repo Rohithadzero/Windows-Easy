@@ -7,7 +7,7 @@ export function preload() {
   return path.join(__dirname, '../preload/index.js')
 }
 
-export function loadPage(win: BrowserWindow, page: 'index' | 'wheel' | 'qr', query: Record<string, string> = {}) {
+export function loadPage(win: BrowserWindow, page: 'index' | 'dock' | 'qr', query: Record<string, string> = {}) {
   const qs = new URLSearchParams(query).toString()
   if (isDev) return win.loadURL(`${process.env.ELECTRON_RENDERER_URL}/${page}.html${qs ? `?${qs}` : ''}`)
   return win.loadFile(path.join(__dirname, `../renderer/${page}.html`), { search: qs })

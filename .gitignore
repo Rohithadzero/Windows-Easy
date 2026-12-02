@@ -4,3 +4,5 @@ dist
 native/share-helper/*.exe
 test/.tmp
 test/.tmp-tools
+
+PROJECT_EXPLAINED.md

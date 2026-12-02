@@ -12,6 +12,8 @@ export type Category =
   | 'archive'
   | 'folder'
   | 'other'
+  /** a drag whose MIME type is blank: a folder or a file type the browser doesn't know */
+  | 'unknown'
 
 export type WheelMode = 'convert' | 'share'
 
@@ -133,7 +135,9 @@ export function itemFromMime(mime: string): ItemInfo {
     const [top, sub] = m.split('/')
     if (top === 'image' || top === 'video' || top === 'audio') ext = sub.replace(/^x-/, '')
   }
-  const category = ext ? categoryFromExt(ext) : m ? 'other' : 'folder'
+  // A blank type is a folder *or* a file with an extension Chromium doesn't know
+  // (mkv, 7z, md, psd…). Offer only what works for both until the drop reveals it.
+  const category = ext ? categoryFromExt(ext) : m ? 'other' : 'unknown'
   return { ext, category }
 }
 
@@ -156,7 +160,7 @@ const f = (ext: string, sub: string, icon = 'file', needsLO = false): Fmt => ({
   needsLO
 })
 
-export const TARGETS: Record<Exclude<Category, 'folder' | 'other' | 'archive'>, Fmt[]> = {
+export const TARGETS: Record<Exclude<Category, 'folder' | 'other' | 'archive' | 'unknown'>, Fmt[]> = {
   image: [
     f('jpg', 'Photo, small', 'image'),
     f('jpeg', 'Photo, small', 'image'),
@@ -191,8 +195,8 @@ export const TARGETS: Record<Exclude<Category, 'folder' | 'other' | 'archive'>, 
   pdf: [
     f('png', 'Each page', 'image'),
     f('jpg', 'Each page', 'image'),
-    f('txt', 'Extract text', 'text'),
-    f('docx', 'Word (LibreOffice)', 'doc', true)
+    f('txt', 'Extract text (scans too)', 'text'),
+    f('docx', 'Editable Word document', 'doc')
   ],
   document: [
     f('pdf', 'Printable', 'pdf'),
@@ -291,7 +295,7 @@ export function convertOptions(items: ItemInfo[], caps: Caps): WheelOption[] {
   if (items.length === 0) return []
   const cat = soleCategory(items)
   if (cat === 'folder') return items.length === 1 ? [...FOLDER_BATCH] : []
-  if (cat === 'archive' || cat === 'other') return []
+  if (cat === 'archive' || cat === 'other' || cat === 'unknown') return []
   if (cat) {
     const exts = new Set(items.map((i) => i.ext))
     // intersect option lists across extensions so every file can do it
@@ -377,7 +381,15 @@ const PREFIX_GROUP: Record<string, Group> = {
   pdf: 'tools',
   data: 'tools',
   dir: 'tools',
-  open: 'open'
+  open: 'open',
+  // links dragged from a browser
+  lconv: 'convert',
+  lshare: 'share',
+  lcopy: 'copy',
+  lorg: 'organize',
+  linfo: 'info',
+  ltool: 'tools',
+  lopen: 'open'
 }
 
 export const groupOf = (id: string): Group => PREFIX_GROUP[id.split(':')[0]] ?? 'convert'
@@ -461,7 +473,7 @@ function copyOptions(items: ItemInfo[]): WheelOption[] {
   const res = [o('clip:file', items.length > 1 ? 'Files' : 'File', 'copy', 'Paste anywhere'), o('clip:path', 'Path', 'link', 'Full location'), o('clip:name', 'Name', 'text', 'File name only')]
   if (one?.category === 'image') res.splice(1, 0, o('clip:image', 'Image', 'image', 'Paste into chats & docs'))
   if (one && TEXTY.has(one.ext)) res.splice(1, 0, o('clip:text', 'Text', 'text', 'Contents as text'))
-  if (one && one.category !== 'folder') res.push(o('clip:base64', 'Base64', 'code', 'Data URI'))
+  if (one && one.category !== 'folder' && one.category !== 'unknown') res.push(o('clip:base64', 'Base64', 'code', 'Data URI'))
   return res
 }
 
@@ -477,7 +489,7 @@ function organizeOptions(items: ItemInfo[]): WheelOption[] {
 
 function infoOptions(items: ItemInfo[]): WheelOption[] {
   const res = [o('info:details', 'Details', 'info', 'Size, dimensions, length')]
-  if (items.every((i) => i.category !== 'folder')) res.push(o('info:sha256', 'SHA-256', 'hash', 'Copy checksum'), o('info:md5', 'MD5', 'hash', 'Copy checksum'))
+  if (items.every((i) => i.category !== 'folder' && i.category !== 'unknown')) res.push(o('info:sha256', 'SHA-256', 'hash', 'Copy checksum'), o('info:md5', 'MD5', 'hash', 'Copy checksum'))
   res.push(o('info:properties', 'Properties', 'settings', 'Windows dialog'))
   return res
 }
@@ -485,10 +497,11 @@ function infoOptions(items: ItemInfo[]): WheelOption[] {
 function openOptions(items: ItemInfo[]): WheelOption[] {
   const one = items.length === 1 ? items[0] : null
   const folder = one?.category === 'folder'
+  const known = !!one && !folder && one.category !== 'unknown'
   const res = [o('open:default', 'Open', 'open', folder ? 'In Explorer' : 'Default app')]
-  if (one && !folder) res.push(o('open:with', 'Open with…', 'open', 'Pick an app'))
+  if (known) res.push(o('open:with', 'Open with…', 'open', 'Pick an app'))
   res.push(o('open:reveal', 'Explorer', 'folder', 'Show in folder'), o('open:terminal', 'Terminal', 'terminal', folder ? 'In this folder' : 'In its folder'))
-  if (one && !folder && (TEXTY.has(one.ext) || one.category === 'other')) res.push(o('open:notepad', 'Notepad', 'text', 'Edit as text'))
+  if (known && (TEXTY.has(one.ext) || one.category === 'other')) res.push(o('open:notepad', 'Notepad', 'text', 'Edit as text'))
   if (one && ['image', 'pdf', 'document'].includes(one.category)) res.push(o('open:print', 'Print', 'print', 'Send to printer'))
   return res
 }
@@ -510,6 +523,77 @@ export function groupOptions(items: ItemInfo[], caps: Caps, share: WheelOption[]
   return g
 }
 
+// ---------------------------------------------------------------------------
+// Links dragged from a browser (no file, just a URL)
+
+export interface LinkInfo {
+  url: string
+  /** the link's text, if the browser sent it */
+  title?: string
+}
+
+/** Only real web links: no javascript:, file:, data: … */
+export function isWebLink(s: string): boolean {
+  try {
+    const u = new URL(s.trim())
+    return u.protocol === 'http:' || u.protocol === 'https:'
+  } catch {
+    return false
+  }
+}
+
+export function hostOf(url: string): string {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '')
+  } catch {
+    return url
+  }
+}
+
+/** Query parameters that only track where a click came from. */
+const TRACKING = /^(utm_\w+|fbclid|gclid|dclid|gbraid|wbraid|msclkid|mc_cid|mc_eid|igshid|igsh|yclid|_hsenc|_hsmi|mkt_tok|vero_id|oly_anon_id|oly_enc_id|rb_clickid|s_cid|ref_src|ref_url)$/i
+
+/** The same link without tracking parameters (utm_*, fbclid, gclid …). */
+export function cleanLink(url: string): string {
+  try {
+    const u = new URL(url)
+    for (const k of [...u.searchParams.keys()]) if (TRACKING.test(k)) u.searchParams.delete(k)
+    // YouTube share links: "si" is a tracking id
+    if (/(^|\.)(youtube\.com|youtu\.be)$/.test(u.hostname)) u.searchParams.delete('si')
+    return u.toString().replace(/\?$/, '')
+  } catch {
+    return url
+  }
+}
+
+/** Every section's options for a dragged link. */
+export function linkGroups(link: LinkInfo): Groups {
+  const tracked = cleanLink(link.url) !== link.url
+  const copy = [o('lcopy:url', 'Link', 'link', 'The address')]
+  if (tracked) copy.push(o('lcopy:clean', 'Clean link', 'shield', 'Without tracking'))
+  copy.push(o('lcopy:md', 'Markdown', 'code', '[title](link)'))
+  if (link.title) copy.push(o('lcopy:title', 'Title', 'text', 'The link text'))
+  return {
+    convert: [o('lconv:pdf', 'PDF', 'pdf', 'Save the page as PDF')],
+    share: [
+      o('lshare:phone', 'Phone', 'phone', 'Scan to open it there'),
+      o('lshare:whatsapp', 'WhatsApp', 'whatsapp', 'Send the link'),
+      o('lshare:telegram', 'Telegram', 'telegram', 'Send the link'),
+      o('lshare:email', 'Email', 'mail', 'Link in a new mail'),
+      o('lshare:discord', 'Discord', 'discord', 'Paste with Ctrl+V')
+    ],
+    copy,
+    organize: [
+      o('lorg:download', 'Download', 'download', 'Save what it points to'),
+      o('lorg:desktop', 'Desktop', 'desktop', 'Shortcut there'),
+      o('lorg:documents', 'Documents', 'doc', 'Shortcut there')
+    ],
+    info: [o('linfo:details', 'Details', 'info', 'Type, size, site')],
+    tools: [o('ltool:qr', 'QR code', 'icon', 'Image, copied + saved')],
+    open: [o('lopen:browser', 'Open', 'open', 'Default browser')]
+  }
+}
+
 /** Outer-ring pages: at most PAGE_SIZE per page, split evenly (14 → 7 + 7). */
 export const PAGE_SIZE = 12
 export function paginate(n: number): number[][] {
@@ -527,6 +611,7 @@ export function describeItems(items: ItemInfo[]): string {
   if (items.length > 1) return `${items.length} items`
   const i = items[0]
   if (i.category === 'folder') return 'Folder'
+  if (i.category === 'unknown') return 'Item'
   const noun: Partial<Record<Category, string>> = { image: 'image', video: 'video', audio: 'audio', pdf: 'document', document: 'document', slides: 'slides', data: 'data', archive: 'archive' }
   return i.ext ? `${i.ext.toUpperCase()} ${noun[i.category] ?? 'file'}` : 'File'
 }

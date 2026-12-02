@@ -1,10 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, nativeTheme, Notification, screen, shell, Tray } from 'electron'
-import { existsSync, rmSync } from 'node:fs'
+import { execFile } from 'node:child_process'
+import { existsSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { describeItems, groupOf, groupOptions, isInstant, type Groups } from '@shared/catalog'
-import type { Settings, WheelCommit } from '@shared/ipc'
+import { describeItems, groupOf, groupOptions, hostOf, isInstant, linkGroups, type Groups } from '@shared/catalog'
+import type { DockCommit, DockEdge, Settings } from '@shared/ipc'
 import { GlobalInput } from './input/globalInput'
-import { WheelController } from './windows/wheel'
+import { DockController } from './windows/dock'
 import { baseWebPrefs, isDev, loadPage, lockNavigation } from './windows/common'
 import { getSettings, onSettings, setSettings } from './settings'
 import { jobs } from './jobs'
@@ -13,11 +14,28 @@ import { findSoffice } from './engine/util'
 import { runShare, shareOptions, type ShareUi } from './share'
 import { stopLanServer } from './share/lanServer'
 import { runAction } from './actions'
+import { runLink } from './link'
+import { optOutOfPowerThrottling } from './input/win32'
+import { diag } from './diag'
+
+// Chromium's native occlusion tracking sometimes decides the freshly shown (transparent,
+// always-on-top) dock is still hidden and stops painting it until something wakes it,
+// so the dock showed up seconds late or not at all. It's a tray app with a few small
+// windows: always paint them.
+app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion')
+app.commandLine.appendSwitch('disable-renderer-backgrounding')
+// Software rendering, in-process: no separate GPU process (it held 85–140 MB doing
+// nothing), and measured smoother for the small transparent dock than GPU compositing
+// (64 frames in 700 ms, worst 25 ms, vs. 14 frames and a 226 ms hitch).
+app.disableHardwareAcceleration()
+app.commandLine.appendSwitch('in-process-gpu')
 
 // Dev/test runs use their own ID: unpacked Electron creates a Start-menu shortcut to
 // electron.exe for notifications, and sharing the ID would give the installed app's
 // taskbar button the Electron icon.
-app.setAppUserModelId(app.isPackaged ? 'com.windowseasy.app' : 'com.windowseasy.app.dev')
+// Automated test runs get their own ID too: Electron rewrites the Start-menu shortcut
+// of whatever ID shows a notification, and a test run must never touch the real one.
+app.setAppUserModelId(process.env.WINEASY_TEST ? 'com.windowseasy.app.test' : app.isPackaged ? 'com.windowseasy.app' : 'com.windowseasy.app.dev')
 // automated tests run in their own profile so they never collide with an installed copy
 if (process.env.WINEASY_TEST && process.env.WINEASY_PROFILE) app.setPath('userData', process.env.WINEASY_PROFILE)
 if (!app.requestSingleInstanceLock()) {
@@ -41,7 +59,8 @@ const currentShare = () => shareOptions(getSettings().enabledShare)
 
 const ui: ShareUi = {
   toast(title, body) {
-    if (Notification.isSupported()) new Notification({ title, body, silent: true, icon: resource('icon.png') }).show()
+    // automated tests never pop toasts on the desktop
+    if (!TEST && Notification.isSupported()) new Notification({ title, body, silent: true, icon: resource('icon.png') }).show()
   },
   showQr(info) {
     showQr(info)
@@ -54,16 +73,31 @@ async function groupsFor(paths: string[]): Promise<{ groups: Groups; what: strin
   return { groups: groupOptions(items, caps(), currentShare()), what: describeItems(items) }
 }
 
-async function execute(c: WheelCommit, reopen?: (g: Groups, what: string, p: string[]) => void) {
+/** Where things made from a link go: the output folder from Settings, else Downloads. */
+function linkOutDir() {
+  const s = getSettings()
+  return s.outputMode === 'folder' && s.outputFolder ? s.outputFolder : app.getPath('downloads')
+}
+
+async function execute(c: DockCommit) {
   try {
+    // a link dragged from a browser
+    if (c.link) {
+      if (!c.optionId) return void dock.openChoose([], linkGroups(c.link), c.link.title || hostOf(c.link.url), c.group, c.link)
+      return await runLink(c.optionId, c.link, ui, linkOutDir())
+    }
+    // files handed over with nothing chosen yet: show every option for exactly these files
+    if (!c.optionId) {
+      const real = await groupsFor(c.paths)
+      return void dock.openChoose(c.paths, real.groups, real.what, c.group)
+    }
     const group = groupOf(c.optionId)
     if (group === 'share') return await runShare(c.optionId, c.paths, ui)
-    // the wheel guessed from the drag; make sure the option fits the real files
+    // make sure the option fits the real files (the main window can be out of date)
     const real = await groupsFor(c.paths)
     const match = real.groups[group]?.find((o) => o.id === c.optionId)
     if (!match || match.disabled) {
       if (match?.disabled) ui.toast(`${match.label} needs LibreOffice`, 'Install the free LibreOffice suite to enable Office conversions.')
-      else if (reopen) reopen(real.groups, real.what, c.paths)
       else ui.toast('Not available', `That option doesn't fit ${path.basename(c.paths[0])}`)
       return
     }
@@ -74,19 +108,31 @@ async function execute(c: WheelCommit, reopen?: (g: Groups, what: string, p: str
   }
 }
 
-const wheel = new WheelController({
-  caps,
-  shareOptions: currentShare,
+const dock = new DockController({
+  edge: () => getSettings().dockEdge,
   reduced: () => getSettings().effects === 'reduced',
-  onCommit: (c, reopen) => void execute(c, reopen),
+  resolve: groupsFor,
+  onCommit: (c) => void execute(c),
   setOpen: (open) => {
-    input.wheelOpen = open
-    // leftover scroll momentum shouldn't instantly reopen it
-    if (!open) input.quiet(450)
+    input.dockOpen = open
   }
 })
 
 // ------------------------------------------------------------------ windows
+
+/**
+ * Taskbar button icon. Unpacked (npm run dev) the taskbar takes the icon from
+ * electron.exe's Start-menu shortcut, so name the icon explicitly on every window.
+ */
+function taskbarIcon(win: BrowserWindow) {
+  if (process.platform !== 'win32') return
+  win.setAppDetails({
+    appId: app.isPackaged ? 'com.windowseasy.app' : 'com.windowseasy.app.dev',
+    appIconPath: app.isPackaged ? process.execPath : resource('icon.ico'),
+    appIconIndex: 0,
+    relaunchDisplayName: 'Windows Easy'
+  })
+}
 
 const surface = () => (nativeTheme.shouldUseDarkColors ? { bg: '#0b0b0c', fg: '#f2f2f2' } : { bg: '#fafafa', fg: '#111111' })
 
@@ -112,14 +158,11 @@ function showMain() {
     webPreferences: baseWebPrefs()
   })
   lockNavigation(mainWin)
+  taskbarIcon(mainWin)
   loadPage(mainWin, 'index')
   mainWin.once('ready-to-show', () => mainWin?.show())
-  mainWin.on('close', (e) => {
-    if (!quitting) {
-      e.preventDefault()
-      mainWin?.hide()
-    }
-  })
+  // closing really closes (frees its renderer); the tray keeps running and reopens it
+  mainWin.on('closed', () => (mainWin = null))
 }
 
 nativeTheme.on('updated', () => {
@@ -161,6 +204,7 @@ function showQr(info: { url: string; name: string; expires: number }) {
     webPreferences: baseWebPrefs()
   })
   lockNavigation(qrWin)
+  taskbarIcon(qrWin)
   loadPage(qrWin, 'qr').then(() => send())
   qrWin.once('ready-to-show', () => qrWin?.show())
 }
@@ -169,7 +213,7 @@ function showQr(info: { url: string; name: string; expires: number }) {
 
 function buildTray() {
   tray = new Tray(nativeImage.createFromPath(resource('tray.png')))
-  tray.setToolTip('Windows Easy: drag a file and roll the scroll wheel')
+  tray.setToolTip('Windows Easy: drag a file to the edge of the screen')
   const refresh = () => {
     const s = getSettings()
     tray!.setContextMenu(
@@ -178,10 +222,20 @@ function buildTray() {
         { label: 'Choose files…', click: () => pickAndOpen() },
         { type: 'separator' },
         {
-          label: 'Scroll while dragging opens the wheel',
+          label: 'Show the dock when dragging to the edge',
           type: 'checkbox',
-          checked: s.scrollToOpen,
-          click: (m) => setSettings({ scrollToOpen: m.checked })
+          checked: s.dockOnDrag,
+          click: (m) => setSettings({ dockOnDrag: m.checked })
+        },
+        {
+          label: 'Dock edge',
+          submenu: (
+            [
+              ['left', 'Left'],
+              ['top', 'Top'],
+              ['right', 'Right']
+            ] as [DockEdge, string][]
+          ).map(([edge, label]) => ({ label, type: 'radio' as const, checked: s.dockEdge === edge, click: () => setSettings({ dockEdge: edge }) }))
         },
         { label: 'Start with Windows', type: 'checkbox', checked: s.launchAtLogin, click: (m) => setSettings({ launchAtLogin: m.checked }) },
         { type: 'separator' },
@@ -198,7 +252,7 @@ async function pickAndOpen() {
   const r = await dialog.showOpenDialog({ properties: ['openFile', 'multiSelections'] })
   if (r.canceled || !r.filePaths.length) return
   const g = await groupsFor(r.filePaths)
-  wheel.openClick(r.filePaths, g.groups, g.what)
+  void dock.openChoose(r.filePaths, g.groups, g.what)
 }
 
 // ------------------------------------------------------------------ Send To menu
@@ -212,25 +266,93 @@ function installSendTo() {
   const prefix = process.defaultApp ? `"${path.resolve(process.argv[1] ?? '.')}" ` : ''
   shell.writeShortcutLink(path.join(dir, 'Windows Easy.lnk'), 'create', {
     target: process.execPath,
-    args: `${prefix}--wheel`,
+    args: `${prefix}--dock`,
     icon: app.isPackaged ? process.execPath : resource('icon.ico'),
     iconIndex: 0,
-    description: 'Convert or share these files'
+    description: 'Convert, share or organize these files'
   })
 }
 
-function filesFromArgv(argv: string[]): { wheel: boolean; files: string[] } {
+/**
+ * Adds "Windows Easy" to the right-click menu of every file, every folder and
+ * the background of every folder (per-user, no admin). On Windows 11 it's under
+ * "Show more options". One `reg import`, so it's cheap to refresh on each start.
+ */
+function installContextMenu() {
+  // .reg string values escape backslashes and quotes
+  const q = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`
+  const script = process.defaultApp ? `"${path.resolve(process.argv[1] ?? '.')}" ` : ''
+  const icon = app.isPackaged ? process.execPath : resource('icon.ico')
+  const lines = ['Windows Registry Editor Version 5.00', '']
+  for (const [cls, arg] of [
+    ['*', '%1'],
+    ['Directory', '%1'],
+    ['Directory\\Background', '%V']
+  ]) {
+    const key = `HKEY_CURRENT_USER\\Software\\Classes\\${cls}\\shell\\WindowsEasy`
+    lines.push(`[${key}]`, `@=${q('Windows Easy')}`, `"Icon"=${q(icon)}`, `"MultiSelectModel"=${q('Player')}`, '')
+    lines.push(`[${key}\\command]`, `@=${q(`"${process.execPath}" ${script}--dock "${arg}"`)}`, '')
+  }
+  // what Windows shows for this app ID in notifications ("Windows Easy", not "Electron")
+  const appId = app.isPackaged ? 'com.windowseasy.app' : 'com.windowseasy.app.dev'
+  lines.push(`[HKEY_CURRENT_USER\\Software\\Classes\\AppUserModelId\\${appId}]`, `"DisplayName"=${q('Windows Easy')}`, `"IconUri"=${q(resource('icon.png'))}`, '')
+  const file = path.join(app.getPath('userData'), 'context-menu.reg')
+  writeFileSync(file, '\ufeff' + lines.join('\r\n'), 'utf16le')
+  execFile('reg', ['import', file], { windowsHide: true }, () => {})
+}
+
+/**
+ * Unpacked runs (npm run dev) only: Electron registers its own "Electron.lnk" Start-menu
+ * shortcut under our app ID, so notifications say "Electron" and the taskbar shows its
+ * icon. Swap it for a "Windows Easy (dev)" shortcut with our name and icon.
+ */
+function installDevShortcut() {
+  if (app.isPackaged || process.platform !== 'win32') return
+  const dir = path.join(app.getPath('appData'), 'Microsoft', 'Windows', 'Start Menu', 'Programs')
+  const id = 'com.windowseasy.app.dev'
+  const stray = path.join(dir, 'Electron.lnk')
+  try {
+    if (existsSync(stray) && shell.readShortcutLink(stray).appUserModelId === id) rmSync(stray, { force: true })
+  } catch {
+    /* not ours or unreadable: leave it */
+  }
+  shell.writeShortcutLink(path.join(dir, 'Windows Easy (dev).lnk'), 'create', {
+    target: process.execPath,
+    args: `"${path.resolve(process.argv[1] ?? '.')}"`,
+    icon: resource('icon.ico'),
+    iconIndex: 0,
+    appUserModelId: id,
+    description: 'Windows Easy (development build)'
+  })
+}
+
+/** `--wheel` is the original flag; Send To shortcuts and menu entries from older versions still use it. */
+function filesFromArgv(argv: string[]): { dock: boolean; files: string[] } {
   const skip = new Set([process.execPath, path.resolve(app.getAppPath())].map((p) => p.toLowerCase()))
   const files = argv.slice(1).filter((a) => !a.startsWith('-') && existsSync(a) && !skip.has(path.resolve(a).toLowerCase()))
-  return { wheel: argv.some((a) => a === '--wheel' || a.startsWith('--mode=')), files }
+  return { dock: argv.some((a) => a === '--wheel' || a === '--dock' || a.startsWith('--mode=')), files }
+}
+
+// Explorer starts one process per selected item for a right-click verb; gather
+// the ones that arrive together into a single dock.
+let pendingFiles: string[] = []
+let pendingTimer: NodeJS.Timeout | null = null
+
+function openDockFor(files: string[]) {
+  pendingFiles.push(...files)
+  if (pendingTimer) clearTimeout(pendingTimer)
+  pendingTimer = setTimeout(async () => {
+    const list = [...new Set(pendingFiles)]
+    pendingFiles = []
+    pendingTimer = null
+    const g = await groupsFor(list)
+    void dock.openChoose(list, g.groups, g.what)
+  }, 150)
 }
 
 async function handleArgv(argv: string[]) {
-  const { wheel: asWheel, files } = filesFromArgv(argv)
-  if (asWheel && files.length) {
-    const g = await groupsFor(files)
-    wheel.openClick(files, g.groups, g.what)
-  }
+  const { dock: asDock, files } = filesFromArgv(argv)
+  if (asDock && files.length) openDockFor(files)
   else if (!argv.includes('--hidden')) showMain()
 }
 
@@ -242,7 +364,7 @@ function registerIpc() {
   ipcMain.handle('settings:set', (_e, patch: Partial<Settings>) => setSettings(patch))
   ipcMain.handle('caps:get', () => caps())
   ipcMain.handle('groups:for', (_e, paths: string[]) => groupsFor(paths))
-  ipcMain.on('run', (_e, c: WheelCommit) => void execute(c))
+  ipcMain.on('run', (_e, c: DockCommit) => void execute(c))
   ipcMain.on('open-path', (_e, p: string) => void shell.openPath(p))
   ipcMain.on('reveal-path', (_e, p: string) => shell.showItemInFolder(p))
   ipcMain.handle('choose-folder', async () => {
@@ -264,6 +386,7 @@ function applySettings(s: Settings) {
 function quit() {
   quitting = true
   input.stop()
+  dock.dispose()
   jobs.dispose()
   stopLanServer()
   app.quit()
@@ -278,22 +401,36 @@ app.on('window-all-closed', () => {
 app.on('before-quit', () => (quitting = true))
 
 app.whenReady().then(async () => {
+  diag(`start ${app.getVersion()}${optOutOfPowerThrottling() ? ' (power throttling off)' : ''}`)
   registerIpc()
   applySettings(getSettings())
   onSettings(applySettings)
   buildTray()
-  wheel.create()
-
-  input.on('trigger', () => {
-    if (getSettings().scrollToOpen) void wheel.openDrag()
+  // the dock window is built on the first file drag (and torn down again when idle)
+  if (TEST) dock.create()
+  // moving the dock to another edge while it's showing: just hide it
+  let edge = getSettings().dockEdge
+  onSettings((s) => {
+    if (s.dockEdge !== edge) dock.close()
+    edge = s.dockEdge
   })
-  input.on('tick', (d) => wheel.tick(d))
-  input.on('release', () => wheel.released())
-  input.on('escape', () => wheel.close())
+
+  input.on('filedrag', () => {
+    if (!getSettings().dockOnDrag) return
+    dock.rearm()
+    dock.warm()
+    dock.prepare()
+    void dock.peek()
+  })
+  input.on('dragmove', () => {
+    if (getSettings().dockOnDrag) dock.checkEdge(input.testCursor ?? screen.getCursorScreenPoint())
+  })
+  input.on('release', () => dock.released())
+  input.on('escape', () => dock.escape())
   try {
     input.start()
   } catch (e) {
-    dialog.showErrorBox('Windows Easy', `Could not start the mouse hook:\n${(e as Error).message}`)
+    dialog.showErrorBox('Windows Easy', `Could not start watching for drags:\n${(e as Error).message}`)
   }
 
   try {
@@ -301,8 +438,18 @@ app.whenReady().then(async () => {
   } catch {
     /* non-fatal */
   }
-  if (isDev) console.log('[windows-easy] ready: drag a file and roll the scroll wheel')
+  try {
+    if (!TEST) installContextMenu()
+  } catch {
+    /* non-fatal */
+  }
+  try {
+    if (!TEST) installDevShortcut()
+  } catch {
+    /* non-fatal */
+  }
+  if (isDev) console.log('[windows-easy] ready: drag a file to the edge of the screen')
   // automation hook for the Playwright e2e script (never set in normal use)
-  if (TEST) Object.assign(globalThis, { __easy: { wheel, input, groupsFor, execute, jobs, showMain } })
+  if (TEST) Object.assign(globalThis, { __easy: { dock, input, groupsFor, execute, jobs, showMain } })
   await handleArgv(process.argv)
 })

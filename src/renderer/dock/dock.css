@@ -1,0 +1,666 @@
+/* The edge dock. Monochrome frosted glass (the desktop behind it, blurred),
+   macOS-Dock motion: slow spring slide-in, tiles cascading in, magnification
+   (set per frame in Dock.tsx), a launch bounce and soft option panels. */
+
+.dock {
+  /* tile size / gap / padding are mirrored in Dock.tsx */
+  --t: 56px;
+  --gap: 6px;
+  --pad: 10px;
+  --margin: 10px;
+  --strip: calc(var(--t) + 2 * var(--pad));
+
+  /* glide in slowly, overshoot a hair, settle; leave quicker */
+  --ease-in: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-spring: cubic-bezier(0.22, 1.3, 0.36, 1);
+  --ease-out: cubic-bezier(0.55, 0, 0.75, 0.15);
+
+  --ink: #111111;
+  --ink-soft: rgba(17, 17, 17, 0.58);
+  --tint: rgba(250, 250, 252, 0.58);
+  --tint-solid: rgba(250, 250, 252, 0.95);
+  --rim: rgba(255, 255, 255, 0.78);
+  --rim-hi: rgba(255, 255, 255, 0.95);
+  --tile: rgba(255, 255, 255, 0.62);
+  --tile-rim: rgba(0, 0, 0, 0.05);
+  --tile-hot: rgba(255, 255, 255, 0.95);
+  --pill: rgba(17, 17, 17, 0.075);
+  --shadow: 0 22px 50px rgba(0, 0, 0, 0.2), 0 3px 10px rgba(0, 0, 0, 0.08);
+
+  position: fixed;
+  inset: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  user-select: none;
+  -webkit-user-select: none;
+}
+@media (prefers-color-scheme: dark) {
+  .dock {
+    --ink: #f4f4f5;
+    --ink-soft: rgba(244, 244, 245, 0.6);
+    --tint: rgba(26, 26, 28, 0.56);
+    --tint-solid: rgba(26, 26, 28, 0.95);
+    --rim: rgba(255, 255, 255, 0.13);
+    --rim-hi: rgba(255, 255, 255, 0.1);
+    --tile: rgba(255, 255, 255, 0.07);
+    --tile-rim: rgba(255, 255, 255, 0.06);
+    --tile-hot: rgba(255, 255, 255, 0.17);
+    --pill: rgba(255, 255, 255, 0.1);
+    --shadow: 0 22px 50px rgba(0, 0, 0, 0.5), 0 3px 10px rgba(0, 0, 0, 0.3);
+  }
+}
+
+/* per-edge directions: where things slide from, what grows toward the centre */
+.dock-right {
+  --origin: right center;
+  --from-x: 22px;
+  --from-y: 0px;
+  --away-x: -20px;
+  --away-y: 0px;
+}
+.dock-left {
+  --origin: left center;
+  --from-x: -22px;
+  --from-y: 0px;
+  --away-x: 20px;
+  --away-y: 0px;
+}
+.dock-top {
+  --origin: center top;
+  --from-x: 0px;
+  --from-y: -22px;
+  --away-x: 0px;
+  --away-y: 20px;
+}
+
+/* embedded in the main window */
+.dock.inline {
+  position: relative;
+  inset: auto;
+  width: 100%;
+  height: 470px;
+  --margin: 4px;
+}
+
+/* ---------------------------------------------------------------- glass */
+.glass {
+  position: absolute;
+  overflow: hidden;
+  isolation: isolate;
+  box-shadow:
+    var(--shadow),
+    inset 0 0 0 1px var(--rim),
+    inset 0 1px 0 var(--rim-hi);
+}
+.glass-img {
+  position: absolute;
+  inset: -24px;
+  background-repeat: no-repeat;
+  filter: blur(20px) saturate(1.7) brightness(1.03);
+  opacity: 0;
+  transition: opacity 0.6s var(--ease-in);
+}
+.has-bg .glass-img {
+  opacity: 1;
+}
+.glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--tint-solid);
+  transition: background 0.6s var(--ease-in);
+}
+.has-bg .glass::after {
+  background: var(--tint);
+}
+.inline .glass::after {
+  background: var(--surface);
+}
+
+/* ---------------------------------------------------------------- strip */
+.dock-rail {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.dock-right .dock-rail {
+  top: 0;
+  bottom: 0;
+  right: var(--margin);
+  width: var(--strip);
+}
+.dock-left .dock-rail {
+  top: 0;
+  bottom: 0;
+  left: var(--margin);
+  width: var(--strip);
+}
+.dock-top .dock-rail {
+  left: 0;
+  right: 0;
+  top: var(--margin);
+  height: var(--strip);
+}
+
+.strip {
+  position: relative;
+  display: flex;
+  gap: var(--gap);
+  padding: var(--pad);
+  pointer-events: auto;
+  will-change: transform, opacity;
+  transition:
+    transform 460ms var(--ease-in),
+    opacity 280ms var(--ease-in),
+    filter 360ms var(--ease-in);
+}
+.dock-left .strip,
+.dock-right .strip {
+  flex-direction: column;
+  width: var(--strip);
+}
+.dock-top .strip {
+  flex-direction: row;
+  height: var(--strip);
+}
+.strip-bg {
+  inset: 0;
+  border-radius: 26px;
+  z-index: 0;
+}
+
+/* hidden: tucked past the edge, faded and softly blurred */
+.dock.is-out .strip {
+  opacity: 0;
+  filter: blur(8px);
+  transition:
+    transform 300ms var(--ease-out),
+    opacity 260ms ease,
+    filter 300ms ease;
+}
+.dock-right.is-out .strip {
+  transform: translateX(calc(100% + var(--margin) + 28px));
+}
+.dock-left.is-out .strip {
+  transform: translateX(calc(-100% - var(--margin) - 28px));
+}
+.dock-top.is-out .strip {
+  transform: translateY(calc(-100% - var(--margin) - 28px));
+}
+
+/* header: what's being handed over */
+.hdr {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  will-change: transform;
+}
+.dock-left .hdr,
+.dock-right .hdr {
+  width: var(--t);
+  height: 50px;
+}
+.dock-top .hdr {
+  width: 84px;
+  height: var(--t);
+}
+.hdr-in {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  text-align: center;
+}
+.hdr-ic {
+  display: grid;
+  color: var(--ink);
+  animation: fade-swap 280ms var(--ease-in) both;
+}
+.hdr-tx {
+  font-size: 9.5px;
+  font-weight: 650;
+  line-height: 1.15;
+  color: var(--ink-soft);
+  max-width: 100%;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  animation: fade-swap 280ms var(--ease-in) both;
+}
+.mode-drag .hdr-ic {
+  animation: fade-swap 280ms var(--ease-in) both, breathe 1.6s ease-in-out 0.6s infinite alternate;
+}
+
+/* ---------------------------------------------------------------- tiles */
+.tile {
+  position: relative;
+  z-index: 1;
+  flex: none;
+  width: var(--t);
+  height: var(--t);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  outline: none;
+  transform-origin: var(--origin);
+  will-change: transform;
+}
+.tile-in {
+  width: 100%;
+  height: 100%;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1px var(--tile-rim);
+  transition:
+    background 0.32s var(--ease-in),
+    box-shadow 0.32s var(--ease-in),
+    opacity 0.32s var(--ease-in);
+}
+.tile-ic {
+  display: grid;
+}
+.compact .tile-lb {
+  display: none;
+}
+.tile-lb {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  line-height: 1;
+}
+.tile:hover .tile-in,
+.tile.hot .tile-in,
+.tile.on .tile-in {
+  background: var(--tile-hot);
+  box-shadow:
+    inset 0 0 0 1px var(--tile-rim),
+    0 6px 16px rgba(0, 0, 0, 0.12);
+}
+.tile:focus-visible .tile-in {
+  box-shadow:
+    inset 0 0 0 1px var(--tile-rim),
+    0 0 0 2px var(--ink);
+}
+.tile.off {
+  cursor: default;
+}
+.tile.off .tile-in {
+  opacity: 0.3;
+}
+/* drop target while dragging: the tile lifts a little more */
+.mode-drag .tile.hot .tile-in {
+  box-shadow:
+    inset 0 0 0 1.5px var(--ink),
+    0 8px 20px rgba(0, 0, 0, 0.16);
+}
+
+/* macOS "running app" dot on the edge side of the open section */
+.dot {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--ink);
+  opacity: 0;
+  transition:
+    opacity 0.35s var(--ease-in),
+    transform 0.35s var(--ease-spring);
+  transform: scale(0.2);
+}
+.dock-right .dot {
+  right: -7px;
+  top: calc(50% - 2px);
+}
+.dock-left .dot {
+  left: -7px;
+  top: calc(50% - 2px);
+}
+.dock-top .dot {
+  top: -7px;
+  left: calc(50% - 2px);
+}
+.tile.on .dot {
+  opacity: 0.85;
+  transform: none;
+}
+
+/* cascade in, one after another, as the strip glides out */
+.dock.is-in .tile-in,
+.dock.is-in .hdr-in {
+  animation: tile-pop 440ms var(--ease-spring) both;
+  animation-delay: calc(50ms + var(--i) * 20ms);
+}
+/* the chosen tile bounces like a launching app */
+.dock.is-in .tile.launch .tile-in {
+  animation: tile-bounce 620ms cubic-bezier(0.3, 0.7, 0.4, 1) both;
+  background: var(--tile-hot);
+}
+
+/* ---------------------------------------------------------------- options panel */
+.dock {
+  /* room for a fully magnified tile between the strip and the panel */
+  --panel-gap: 36px;
+}
+.panel {
+  width: 300px;
+  max-height: calc(100% - 24px);
+  border-radius: 24px;
+  display: flex;
+  flex-direction: column;
+  transform-origin: var(--origin);
+  animation: panel-in 320ms var(--ease-in) both;
+  will-change: transform, opacity;
+}
+.dock-right .panel {
+  right: calc(var(--margin) + var(--strip) + var(--panel-gap));
+}
+.dock-left .panel {
+  left: calc(var(--margin) + var(--strip) + var(--panel-gap));
+}
+.dock-top .panel {
+  top: calc(var(--margin) + var(--strip) + var(--panel-gap));
+  max-height: calc(100% - var(--margin) - var(--strip) - var(--panel-gap) - 12px);
+}
+.panel.leaving {
+  animation: panel-out 220ms var(--ease-out) both;
+}
+.panel.launching {
+  animation: panel-out 380ms var(--ease-out) 160ms both;
+}
+.panel-body {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 14px 8px 8px;
+}
+.panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: 0 10px 10px;
+}
+.panel-verb {
+  font-size: 10.5px;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--ink-soft);
+}
+.panel-what {
+  font-family: var(--font-display);
+  font-size: 15px;
+  font-weight: 650;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.opts {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+.opt-pill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 13px;
+  background: var(--pill);
+  pointer-events: none;
+}
+.opt {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 48px;
+  padding: 7px 10px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  outline: none;
+  animation: opt-in 300ms var(--ease-in) both;
+  animation-delay: calc(30ms + var(--i) * 14ms);
+  transition: opacity 0.3s var(--ease-in);
+}
+.opt:focus-visible {
+  box-shadow: inset 0 0 0 1.5px var(--ink-soft);
+}
+.opt[aria-disabled='true'] {
+  opacity: 0.42;
+  cursor: default;
+}
+.opt-ic {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  background: var(--tile);
+  box-shadow: inset 0 0 0 1px var(--tile-rim);
+  transition:
+    transform 0.35s var(--ease-spring),
+    background 0.3s var(--ease-in);
+}
+.opt:hover .opt-ic,
+.opt:focus-visible .opt-ic {
+  transform: scale(1.08);
+  background: var(--tile-hot);
+}
+.opt-tx {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.opt-tx b {
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.opt-tx small {
+  font-size: 11.5px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.launching .opt:not(.chosen) {
+  opacity: 0.35;
+}
+.opt.chosen .opt-ic {
+  animation: opt-press 420ms var(--ease-spring);
+}
+
+/* ---------------------------------------------------------------- keyframes */
+@keyframes tile-pop {
+  from {
+    opacity: 0;
+    transform: translate(var(--from-x), var(--from-y)) scale(0.55);
+  }
+}
+@keyframes tile-bounce {
+  0%,
+  100% {
+    transform: none;
+  }
+  28% {
+    transform: translate(var(--away-x), var(--away-y)) scale(1.04);
+  }
+  52% {
+    transform: none;
+  }
+  72% {
+    transform: translate(calc(var(--away-x) * 0.4), calc(var(--away-y) * 0.4));
+  }
+}
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translate(var(--from-x), var(--from-y)) scale(0.94);
+  }
+}
+@keyframes panel-out {
+  to {
+    opacity: 0;
+    transform: translate(calc(var(--from-x) * 0.6), calc(var(--from-y) * 0.6)) scale(0.95);
+    filter: blur(6px);
+  }
+}
+@keyframes opt-in {
+  from {
+    opacity: 0;
+    transform: translate(calc(var(--from-x) * 0.5), calc(var(--from-y) * 0.5));
+  }
+}
+@keyframes opt-press {
+  40% {
+    transform: scale(0.88);
+  }
+}
+@keyframes fade-swap {
+  from {
+    opacity: 0;
+    transform: scale(0.85);
+    filter: blur(3px);
+  }
+}
+@keyframes breathe {
+  to {
+    transform: translateY(2px);
+    opacity: 0.6;
+  }
+}
+
+/* Settings → Liquid motion off, or Windows "animation effects" off */
+.dock.reduced *,
+.dock.reduced .strip {
+  animation-duration: 1ms !important;
+  animation-delay: 0ms !important;
+  transition-duration: 120ms !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dock *,
+  .dock .strip {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 120ms !important;
+  }
+}
+
+/* ---------------------------------------------------------------- peek
+   A file drag started somewhere: a slim bar peeks out of the dock's edge twice,
+   so you know where to take it. Transform + opacity only (cheap, smooth); the
+   window is click-through meanwhile. 1.2 s total, matches PEEK_MS in dock.ts. */
+.peek {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.dock-right .peek,
+.dock-left .peek {
+  top: 50%;
+  width: 34px;
+  height: 160px;
+  margin-top: -80px;
+}
+.dock-right .peek {
+  right: 0;
+  --peek-hide: translate3d(26px, 0, 0);
+  --peek-half: translate3d(13px, 0, 0);
+}
+.dock-left .peek {
+  left: 0;
+  --peek-hide: translate3d(-26px, 0, 0);
+  --peek-half: translate3d(-13px, 0, 0);
+}
+.dock-top .peek {
+  left: 50%;
+  width: 160px;
+  height: 34px;
+  margin-left: -80px;
+  top: 0;
+  --peek-hide: translate3d(0, -26px, 0);
+  --peek-half: translate3d(0, -13px, 0);
+}
+.peek i {
+  display: block;
+  border-radius: 99px;
+  background: var(--ink);
+  opacity: 0;
+  box-shadow:
+    0 0 0 1.5px var(--rim-hi),
+    0 6px 18px rgba(0, 0, 0, 0.28);
+  will-change: transform, opacity;
+  animation: peek-twice 1200ms both;
+}
+.dock-right .peek i,
+.dock-left .peek i {
+  width: 7px;
+  height: 112px;
+}
+.dock-top .peek i {
+  width: 112px;
+  height: 7px;
+}
+/* out (spring) → half back → out again (softer) → tuck away */
+@keyframes peek-twice {
+  0% {
+    opacity: 0;
+    transform: var(--peek-hide) scale(0.7);
+    animation-timing-function: cubic-bezier(0.22, 1.25, 0.36, 1);
+  }
+  24% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.45, 0, 0.55, 1);
+  }
+  42% {
+    opacity: 0.7;
+    transform: var(--peek-half) scale(0.94);
+    animation-timing-function: cubic-bezier(0.22, 1.2, 0.36, 1);
+  }
+  64% {
+    opacity: 0.92;
+    transform: translate3d(0, 0, 0) scale(1);
+    animation-timing-function: cubic-bezier(0.55, 0, 0.75, 0.2);
+  }
+  100% {
+    opacity: 0;
+    transform: var(--peek-hide) scale(0.8);
+  }
+}
+.dock.reduced .peek i {
+  animation: peek-fade 1200ms ease both !important;
+}
+@keyframes peek-fade {
+  30%,
+  70% {
+    opacity: 0.85;
+    transform: none;
+  }
+}

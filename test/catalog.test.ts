@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { GROUPS, SHARE_TARGETS, categoryFromExt, convertOptions, describeItems, groupOf, groupOptions, isInstant, itemFromMime, paginate } from '../src/shared/catalog'
+import { GROUPS, SHARE_TARGETS, categoryFromExt, cleanLink, convertOptions, describeItems, groupOf, groupOptions, isInstant, isWebLink, itemFromMime, linkGroups, paginate } from '../src/shared/catalog'
 
 const caps = { libreOffice: false }
 const share = SHARE_TARGETS.map((t) => ({ id: t.id, label: t.label, icon: t.icon }))
@@ -10,7 +10,7 @@ describe('catalog', () => {
   it('maps drag MIME types to categories', () => {
     expect(itemFromMime('image/png')).toEqual({ ext: 'png', category: 'image' })
     expect(itemFromMime('video/mp4').category).toBe('video')
-    expect(itemFromMime('').category).toBe('folder')
+    expect(itemFromMime('').category).toBe('unknown')
     expect(itemFromMime('application/x-msdownload').category).toBe('other')
     expect(categoryFromExt('.HEIC')).toBe('image')
   })
@@ -37,6 +37,10 @@ describe('catalog', () => {
   it('LibreOffice-only targets are disabled without it, enabled with it', () => {
     expect(convertOptions([{ ext: 'pptx', category: 'slides' }], caps).every((o) => o.disabled)).toBe(true)
     expect(convertOptions([{ ext: 'pptx', category: 'slides' }], { libreOffice: true }).find((o) => o.id === 'to:pdf')?.disabled).toBeFalsy()
+  })
+  it('pdf → docx works without LibreOffice', () => {
+    const o = convertOptions([{ ext: 'pdf', category: 'pdf' }], caps)
+    expect(o.find((x) => x.id === 'to:docx')?.disabled).toBeFalsy()
   })
   it('docx works natively for pdf/html/txt/md', () => {
     const o = convertOptions([{ ext: 'docx', category: 'document' }], caps)
@@ -76,6 +80,37 @@ describe('two-level wheel', () => {
     expect(g.convert!.map((o) => o.id)).toContain('batch:image:webp')
     expect(g.tools!.map((o) => o.id)).toEqual(['dir:list', 'dir:dupes', 'dir:flat'])
     expect(g.info!.map((o) => o.id)).not.toContain('info:sha256')
+  })
+  it('blank-MIME drags only offer what works for both files and folders', () => {
+    const g = groupOptions([{ ext: '', category: 'unknown' }], caps, share)
+    expect(g.convert).toBeUndefined()
+    expect(g.tools).toBeUndefined()
+    const all = (x: typeof g) => Object.values(x).flat().map((o) => o!.id)
+    const folder = all(groupOptions([{ ext: '', category: 'folder' }], caps, share))
+    const exe = all(groupOptions([{ ext: 'exe', category: 'other' }], caps, share))
+    for (const id of all(g)) {
+      expect(folder).toContain(id)
+      expect(exe).toContain(id)
+    }
+  })
+  it('links: only http/https count', () => {
+    expect(isWebLink('https://example.com/a')).toBe(true)
+    expect(isWebLink('http://example.com')).toBe(true)
+    for (const bad of ['javascript:alert(1)', 'file:///C:/x.txt', 'data:text/html,hi', 'just text', '']) expect(isWebLink(bad)).toBe(false)
+  })
+  it('links: tracking parameters are cleaned, the rest kept', () => {
+    expect(cleanLink('https://shop.com/p?id=7&utm_source=x&utm_medium=y&fbclid=abc')).toBe('https://shop.com/p?id=7')
+    expect(cleanLink('https://youtu.be/xyz?si=TRACK&t=42')).toBe('https://youtu.be/xyz?t=42')
+    expect(cleanLink('https://a.com/?gclid=1')).toBe('https://a.com/')
+    expect(cleanLink('https://a.com/page?q=hello')).toBe('https://a.com/page?q=hello')
+  })
+  it('links: every section has something, every option maps to its section', () => {
+    const g = linkGroups({ url: 'https://news.site/story?utm_source=feed', title: 'Big story' })
+    expect(Object.keys(g).sort()).toEqual(['convert', 'copy', 'info', 'open', 'organize', 'share', 'tools'])
+    for (const [group, opts] of Object.entries(g)) for (const o of opts!) expect(groupOf(o.id)).toBe(group)
+    expect(g.copy!.map((o) => o.id)).toEqual(['lcopy:url', 'lcopy:clean', 'lcopy:md', 'lcopy:title'])
+    // nothing to clean, no title: those two options are left out
+    expect(linkGroups({ url: 'https://a.com/' }).copy!.map((o) => o.id)).toEqual(['lcopy:url', 'lcopy:md'])
   })
   it('archives: extract first', () => {
     expect(groupOptions([{ ext: 'zip', category: 'archive' }], caps, share).compress![0].id).toBe('arc:extract')

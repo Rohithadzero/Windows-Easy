@@ -68,20 +68,13 @@ body {
   -webkit-font-smoothing: antialiased;
   overflow: hidden;
 }
-body.page-wheel,
+body.page-dock,
 body.page-qr {
   background: transparent;
 }
 button {
   font: inherit;
   color: inherit;
-}
-
-.wheel-stage {
-  width: 100%;
-  height: 100%;
-  display: grid;
-  place-items: center;
 }
 
 @media (prefers-reduced-motion: reduce) {
